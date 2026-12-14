@@ -44,6 +44,10 @@ textarea{width:100%;height:56px;border-radius:14px;border:1px solid #ffffff2e;ba
 .card p{white-space:pre-wrap;word-break:break-word;text-align:left;max-height:120px;overflow:auto}
 .card a{color:#06102a;background:linear-gradient(90deg,var(--c1),var(--c2));padding:10px 24px;border-radius:12px;text-decoration:none;font-weight:700;cursor:pointer}
 @media(prefers-reduced-motion:reduce){*{animation-duration:.01s!important}}
+#pair{display:flex;flex-direction:column;align-items:center;gap:8px}
+#pair .lbl{color:var(--mut);font-size:13px}
+#code{font-size:30px;letter-spacing:8px;font-weight:300;padding-left:8px}
+#jc{width:170px;border-radius:14px;border:1px solid #ffffff2e;background:#ffffff0c;color:var(--tx);padding:10px 12px;font:inherit;font-size:14px}
 </style></head><body>
 <canvas id="bg"></canvas>
 <div id="isl"><span id="dot"></span>
@@ -52,6 +56,8 @@ textarea{width:100%;height:56px;border-radius:14px;border:1px solid #ffffff2e;ba
 <main>
   <h1>Welcome Mega Grace</h1>
   <p id="st">Connecting…</p>
+  <div id="pair"><div class="lbl">Your code</div><b id="code">------</b>
+   <div class="row"><input id="jc" placeholder="Other device’s code" maxlength="12" autocapitalize="characters" autocomplete="off"><button class="btn" id="jb">Connect</button></div></div>
   <div id="orb" role="button" tabindex="0">✨<small>Tap, swipe up, or wave</small></div>
   <div class="row">
     <label class="btn">Choose a file<input id="f" type="file" hidden></label>
@@ -65,8 +71,7 @@ textarea{width:100%;height:56px;border-radius:14px;border:1px solid #ffffff2e;ba
 </main>
 <script>
 const $=s=>document.querySelector(s),wait=ms=>new Promise(r=>setTimeout(r,ms));
-let me,ws,peers={},pending=null,busy=false,B=[];const pcs={},pend={};
-const cfg={iceServers:[{urls:'stun:stun.l.google.com:19302'}]};
+let me,ws,peers={},pending=null,busy=false,B=[];
 /* background particles */
 const cv=$('#bg'),cx=cv.getContext('2d');
 const rs=()=>{cv.width=innerWidth;cv.height=innerHeight};rs();addEventListener('resize',rs);
@@ -83,53 +88,53 @@ function prog(p){ring.style.strokeDashoffset=100.5*(1-p)}
 function done(t,s){clearTimeout(it);isl.className='open done';$('#it').textContent=t;$('#is').textContent=s||'';prog(1);it=setTimeout(()=>isl.className='',2400)}
 function ripple(){const r=document.createElement('div');r.className='rip';document.body.appendChild(r);setTimeout(()=>r.remove(),1400)}
 const msg=t=>$('#sel').textContent=t;
-/* signaling */
-const sig=o=>ws.send(JSON.stringify(o));
+/* connection: files relay through the server, paired by a private code */
+let room='';try{room=localStorage.getItem('gw-room')||''}catch{}
+const hh=location.hash.slice(1).toLowerCase().replace(/[^a-z0-9]/g,'');if(hh)room=hh;
+if(!room)room=Array.from({length:6},()=>'abcdefghjkmnpqrstuvwxyz23456789'[Math.floor(Math.random()*31)]).join('');
+$('#code').textContent=room.toUpperCase();
+const sig=o=>ws&&ws.readyState===1&&ws.send(JSON.stringify(o));
+function setRoom(r){room=r;try{localStorage.setItem('gw-room',r)}catch{}$('#code').textContent=r.toUpperCase();peers={};ui();sig({t:'join',room})}
 const targets=()=>Object.keys(peers);
 function ui(){const n=targets().length;$('#dot').classList.toggle('on',n>0);
- $('#st').textContent=n?'Connected to your other device. Pick something, then wave or point.':'Looking for your other device on this Wi‑Fi…'}
-function conn(){ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
- ws.onopen=()=>sig({t:'hello',role:'any'});
- ws.onmessage=async e=>{const d=JSON.parse(e.data);
-  if(d.t==='you'){me=d.id;peers={};d.peers.forEach(p=>peers[p.id]=1);ui()}
+ $('#st').textContent=n?'Connected to your other device. Pick something, then wave or point.':'Waiting for your other device. Open this site there and enter the code below.'}
+let meta=null,chunks=[],got=0;
+function conn(){ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);ws.binaryType='arraybuffer';
+ ws.onopen=()=>sig({t:'join',room});
+ ws.onmessage=e=>{
+  if(typeof e.data!=='string'){if(meta){const c=e.data.slice(8);chunks.push(c);got+=c.byteLength;meta.size&&prog(got/meta.size)}return}
+  const d=JSON.parse(e.data);
+  if(d.t==='you'){me=d.id;peers={};d.peers.forEach(i=>peers[i]=1);ui()}
   else if(d.t==='join'){peers[d.id]=1;ui()}
   else if(d.t==='leave'){delete peers[d.id];ui()}
-  else if(d.t==='offer')await onOffer(d);
-  else if(d.t==='answer'){await pcs[d.x]?.setRemoteDescription(d.sdp);flush(d.x)}
-  else if(d.t==='ice'){const pc=pcs[d.x];if(pc&&pc.remoteDescription){try{await pc.addIceCandidate(d.c)}catch{}}else(pend[d.x]=pend[d.x]||[]).push(d.c)}};
- ws.onclose=()=>setTimeout(conn,1500)}
-async function flush(x){for(const c of pend[x]||[]){try{await pcs[x].addIceCandidate(c)}catch{}}pend[x]=[]}
-function mk(to,x){const pc=new RTCPeerConnection(cfg);pcs[x]=pc;pc.onicecandidate=e=>e.candidate&&sig({t:'ice',to,x,c:e.candidate});return pc}
+  else if(d.t==='full')msg('That room is full. Check the code.')
+  else if(d.t==='file'){meta=d;chunks=[];got=0;island('Receiving',d.name,0)}
+  else if(d.t==='text'){island('Receiving','Text',.5);card({text:d.text})}
+  else if(d.t==='end'&&meta){card({blob:new Blob(chunks,{type:meta.type}),name:meta.name});meta=null}};
+ ws.onclose=()=>{peers={};ui();setTimeout(conn,1500)}}
+$('#jb').onclick=()=>{const r=$('#jc').value.toLowerCase().replace(/[^a-z0-9]/g,'');
+ if(r.length>=4){setRoom(r);$('#jc').value='';msg('')}else msg('Enter the full code shown on your other device.')};
 /* send */
 async function send(item){
- const id=targets()[0];if(!id)return msg('No other device found. Open this site on your other device, same Wi‑Fi.');
+ const id=targets()[0];if(!id)return msg('No other device connected yet. Enter the same code on both devices.');
  if(busy)return;busy=true;
  const orb=$('#orb'),r=orb.getBoundingClientRect(),name=item.file?item.file.name:'Text';
  burst(r.left+r.width/2,r.top+r.height/2,100);
  orb.style.transform=`translateY(${28-(r.top+r.height/2)}px) scale(.12)`;orb.classList.add('fly');
  island('Sending',name,0);
- const reset=()=>{orb.classList.remove('fly');orb.style.transform='';busy=false};
- const x=Math.random().toString(36).slice(2),pc=mk(id,x),dc=pc.createDataChannel('x');dc.binaryType='arraybuffer';
- setTimeout(()=>{if(busy&&dc.readyState!=='open'){reset();isl.className='';msg('Could not connect. Check both devices are on the same Wi‑Fi.')}},10000);
- dc.onopen=async()=>{
-  if(item.text!=null){dc.send(JSON.stringify({k:'text',text:item.text}));prog(.6)}
-  else{const f=item.file;dc.send(JSON.stringify({k:'file',name:f.name,type:f.type,size:f.size}));
-   for(let o=0;o<f.size;o+=16384){while(dc.bufferedAmount>1e6)await wait(20);dc.send(await f.slice(o,o+16384).arrayBuffer());prog(Math.min(1,(o+16384)/f.size))}}
-  while(dc.bufferedAmount>0)await wait(30);
-  dc.send(JSON.stringify({k:'end'}));ripple();done('Sent',name);msg('');
-  await wait(1500);pc.close();reset()};
- await pc.setLocalDescription(await pc.createOffer());sig({t:'offer',to:id,x,sdp:pc.localDescription})}
+ try{
+  if(item.text!=null){sig({t:'text',to:id,text:item.text});prog(.6);await wait(500)}
+  else{const f=item.file,pre=new TextEncoder().encode(id.padEnd(8));
+   sig({t:'file',to:id,name:f.name,type:f.type,size:f.size});
+   for(let o=0;o<f.size;o+=65536){while(ws.bufferedAmount>1e6)await wait(20);
+    const buf=await f.slice(o,o+65536).arrayBuffer(),u=new Uint8Array(8+buf.byteLength);u.set(pre);u.set(new Uint8Array(buf),8);
+    ws.send(u);prog(Math.min(1,(o+65536)/f.size))}}
+  while(ws.bufferedAmount>0)await wait(30);
+  sig({t:'end',to:id});ripple();done('Sent',name);msg('');await wait(1500);
+ }catch(e){isl.className='';msg('Sending failed. Check your connection and try again.')}
+ orb.classList.remove('fly');orb.style.transform='';busy=false}
 const trigger=()=>pending?send(pending):msg('Choose a file or type text first.');
-/* receive */
-async function onOffer(d){const pc=mk(d.from,d.x);let meta,chunks=[],got=0;
- pc.ondatachannel=e=>{const dc=e.channel;dc.binaryType='arraybuffer';dc.onmessage=m=>{
-  if(typeof m.data==='string'){const j=JSON.parse(m.data);
-   if(j.k==='file'){meta=j;chunks=[];got=0;island('Receiving',j.name,0)}
-   else if(j.k==='text'){island('Receiving','Text',.5);card({text:j.text})}
-   else if(j.k==='end'&&meta){card({blob:new Blob(chunks,{type:meta.type}),name:meta.name});meta=null}
-  }else{chunks.push(m.data);got+=m.data.byteLength;meta&&meta.size&&prog(got/meta.size)}}};
- await pc.setRemoteDescription(d.sdp);flush(d.x);
- await pc.setLocalDescription(await pc.createAnswer());sig({t:'answer',to:d.from,x:d.x,sdp:pc.localDescription})}
+/* receive: handled in conn() */
 function card(o){done('Received',o.name||'Text');ripple();burst(innerWidth/2,30,160);
  const el=document.createElement('div');el.className='card';
  if(o.text!=null){el.innerHTML='<b>Text received</b><p></p><a>Copy</a>';el.querySelector('p').textContent=o.text;el.querySelector('a').onclick=()=>navigator.clipboard.writeText(o.text)}
